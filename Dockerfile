@@ -1,11 +1,12 @@
-# Minimal, hardened execution container for autonomous AI code execution agents
-FROM alpine:3.20
+# Container for running untrusted, LLM-generated scripts.
+# The image only provides an unprivileged user. Most of the isolation comes from the
+# `docker run` flags in the README, and `sandbox-check` verifies that they are set.
+FROM alpine:3.25
 
 LABEL maintainer="Ali Afzal Yousuf <hello@astrameld.com>"
-LABEL description="Hardened sandbox environment for running untrusted LLM-generated scripts."
+LABEL description="Unprivileged container for running untrusted LLM-generated scripts."
 
-# Install minimal runtimes and security utilities
-RUN apk update && apk add --no-cache \
+RUN apk add --no-cache \
     bash \
     curl \
     ca-certificates \
@@ -13,21 +14,20 @@ RUN apk update && apk add --no-cache \
     py3-pip \
     nodejs \
     npm \
-    tini \
-    && rm -rf /var/cache/apk/*
+    tini
 
-# Create unprivileged sandbox user
-RUN addgroup -S sandboxgroup && adduser -S sandboxuser -G sandboxgroup -h /home/sandboxuser
+# Fixed UID/GID: the tmpfs mounts in the README are owned by 1000:1000
+RUN addgroup -g 1000 sandboxgroup \
+    && adduser -D -u 1000 -G sandboxgroup -h /home/sandboxuser sandboxuser
 
-# Install sandbox integrity validation script
-COPY --chmod=755 sandbox-check.sh /usr/local/bin/sandbox-check
+# Executable bit is set in git, so this also builds without BuildKit
+COPY sandbox-check.sh /usr/local/bin/sandbox-check
 
-# Set working directory with strict permissions
 WORKDIR /sandbox
-RUN chown -R sandboxuser:sandboxgroup /sandbox
+RUN chown sandboxuser:sandboxgroup /sandbox
 
-# Restrict network and capabilities via non-root user
-USER sandboxuser
+# Numeric, so Kubernetes runAsNonRoot can verify it
+USER 1000:1000
 
 ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["bash"]
